@@ -8,13 +8,15 @@ TELEGRAM_BOT_TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN")
 TELEGRAM_CHAT_ID = os.environ.get("TELEGRAM_CHAT_ID")
 OPENROUTER_API_KEY = os.environ.get("OPENROUTER_API_KEY")
 
+PROTO = "https:" + "//"
+
 RSS_FEEDS = {
-    "Ticari Denizcilik (TR)": "https://" + "www.denizhaber.net/rss",
-    "Ticari Denizcilik (Global)": "https://" + "https://splash247.com",
-    "Liman & Lojistik": "https://" + "www.porttechnology.org/feed/",
-    "Yatçılık (Yachting)": "https://" + "https://superyachttimes.com",
-    "Denizcilik Ekonomisi": "https://" + "https://seatrade-maritime.com",
-    "Denizcilik Hukuku (Maritime Law)": "https://" + "https://gcaptain.com"
+    "Ticari Denizcilik (TR)": PROTO + "www.denizhaber.net/rss",
+    "Ticari Denizcilik (Global)": PROTO + "https://splash247.com",
+    "Liman & Lojistik": PROTO + "www.porttechnology.org/feed/",
+    "Yatçılık (Yachting)": PROTO + "https://superyachttimes.com",
+    "Denizcilik Ekonomisi": PROTO + "https://seatrade-maritime.com",
+    "Denizcilik Hukuku (Maritime Law)": PROTO + "https://gcaptain.com"
 }
 
 HUKUK_KELIMELERI = [
@@ -52,7 +54,7 @@ def ozetle_ve_cevir(kategori, title, summary):
         f"Haber Özeti: {summary[:1500]}"
     )
 
-    api_url = "https://" + "openrouter.ai/api/v1/chat/completions"
+    api_url = PROTO + "openrouter.ai/api/v1/chat/completions"
     try:
         res = requests.post(
             api_url,
@@ -87,7 +89,7 @@ def send_telegram(kategori, baslik, ozet, link):
         f"📝 {ozet}\n\n"
         f"🔗 <a href='{link}'>Haberin Kaynağına Git</a>"
     )
-    tg_url = "https://" + f"api.telegram.org/bot{TELEGRAM_BOT_TOKEN}/sendMessage"
+    tg_url = PROTO + f"api.telegram.org/bot{TELEGRAM_BOT_TOKEN}/sendMessage"
     try:
         requests.post(
             tg_url,
