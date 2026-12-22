@@ -32,11 +32,13 @@ jobs:
       - name: Kütüphaneleri yükle
         run: pip install -r requirements.txt
 
-      - name: Botu çalıştır
+            - name: Secret kontrol
         env:
-          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
-          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
-          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          T: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          C: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: |
+          [ -n "$T" ] && echo "TOKEN var" || echo "TOKEN YOK"
+          [ -n "$C" ] && echo "CHAT_ID var" || echo "CHAT_ID YOK"
           PYTHONUNBUFFERED: '1'
         run: python bot.py
 
