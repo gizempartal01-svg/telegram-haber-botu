@@ -9,12 +9,12 @@ TELEGRAM_CHAT_ID = os.environ.get("TELEGRAM_CHAT_ID")
 OPENROUTER_API_KEY = os.environ.get("OPENROUTER_API_KEY")
 
 RSS_FEEDS = {
-    "Ticari Denizcilik (TR)": "https://denizhaber.net",
-    "Ticari Denizcilik (Global)": "https://splash247.com",
-    "Liman & Lojistik": "https://porttechnology.org",
-    "Yatçılık (Yachting)": "https://superyachttimes.com",
-    "Denizcilik Ekonomisi": "https://seatrade-maritime.com",
-    "Denizcilik Hukuku (Maritime Law)": "https://gcaptain.com"
+    "Ticari Denizcilik (TR)": "https://" + "www.denizhaber.net/rss",
+    "Ticari Denizcilik (Global)": "https://" + "https://splash247.com",
+    "Liman & Lojistik": "https://" + "www.porttechnology.org/feed/",
+    "Yatçılık (Yachting)": "https://" + "https://superyachttimes.com",
+    "Denizcilik Ekonomisi": "https://" + "https://seatrade-maritime.com",
+    "Denizcilik Hukuku (Maritime Law)": "https://" + "https://gcaptain.com"
 }
 
 HUKUK_KELIMELERI = [
@@ -88,16 +88,19 @@ def send_telegram(kategori, baslik, ozet, link):
         f"🔗 <a href='{link}'>Haberin Kaynağına Git</a>"
     )
     tg_url = "https://" + f"api.telegram.org/bot{TELEGRAM_BOT_TOKEN}/sendMessage"
-    requests.post(
-        tg_url,
-        json={
-            "chat_id": TELEGRAM_CHAT_ID,
-            "text": mesaj,
-            "parse_mode": "HTML",
-            "disable_web_page_preview": False
-        },
-        timeout=20
-    )
+    try:
+        requests.post(
+            tg_url,
+            json={
+                "chat_id": TELEGRAM_CHAT_ID,
+                "text": mesaj,
+                "parse_mode": "HTML",
+                "disable_web_page_preview": False
+            },
+            timeout=20
+        )
+    except Exception as e:
+        print(f"Telegram hatası: {e}")
 
 def main():
     sent = load_sent()
@@ -106,7 +109,8 @@ def main():
     for kategori, feed_url in RSS_FEEDS.items():
         try:
             feed = feedparser.parse(feed_url)
-        except Exception:
+        except Exception as e:
+            print(f"RSS okuma hatası ({kategori}): {e}")
             continue
 
         for entry in feed.entries[:3]:
