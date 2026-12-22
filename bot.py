@@ -1,201 +1,135 @@
-#!/usr/bin/env python3
-"""
-Telegram Haber Botu - Denizcilik, Lojistik ve Ekonomi Haberleri
-RSS kaynaklarından haber çeker ve Telegram kanalına gönderir.
-"""
-
 import os
 import json
+import time
 import feedparser
 import requests
-from datetime import datetime
-from pathlib import Path
 
-# RSS Kaynakları (Denizcilik, Lojistik, Ekonomi odaklı)
-RSS_SOURCES = [
-    {
-        "name": "Deniz Haber Ajansı",
-        "url": "https://www.denizhaberajansi.com/rss.xml",
-        "category": "Denizcilik"
-    },
-    {
-        "name": "gCaptain",
-        "url": "https://gcaptain.com/feed/",
-        "category": "Denizcilik / Lojistik"
-    },
-    {
-        "name": "Splash 247",
-        "url": "https://splash247.com/feed/",
-        "category": "Denizcilik / Lojistik / Ekonomi"
-    }
+TELEGRAM_BOT_TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN")
+TELEGRAM_CHAT_ID = os.environ.get("TELEGRAM_CHAT_ID")
+OPENROUTER_API_KEY = os.environ.get("OPENROUTER_API_KEY")
+
+RSS_FEEDS = {
+    "Ticari Denizcilik (TR)": "https://denizhaber.net",
+    "Ticari Denizcilik (Global)": "https://splash247.com",
+    "Liman & Lojistik": "https://porttechnology.org",
+    "Yatçılık (Yachting)": "https://superyachttimes.com",
+    "Denizcilik Ekonomisi": "https://seatrade-maritime.com",
+    "Denizcilik Hukuku (Maritime Law)": "https://gcaptain.com"
+}
+
+HUKUK_KELIMELERI = [
+    "law", "legal", "imo", "unclos", "court", "sanction", "arbitration",
+    "regulation", "maritime law", "convention", "liability", "arrest",
+    "claim", "dispute", "hukuk", "sözleşme", "yaptırım", "tahkim", "mahkeme"
 ]
 
-# Dosya yolları
-SENT_NEWS_FILE = Path("sent_news.json")
-MAX_SENT_NEWS = 500  # Saklanacak maksimum haber linki sayısı
+SENT_FILE = "sent_news.json"
 
-# Telegram ayarları
-TELEGRAM_BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN")
-TELEGRAM_CHAT_ID = os.getenv("TELEGRAM_CHAT_ID")
+def load_sent():
+    if os.path.exists(SENT_FILE):
+        with open(SENT_FILE, "r", encoding="utf-8") as f:
+            try:
+                return json.load(f)
+            except Exception:
+                return []
+    return []
 
+def save_sent(sent_list):
+    with open(SENT_FILE, "w", encoding="utf-8") as f:
+        json.dump(sent_list[-800:], f, ensure_ascii=False, indent=2)
 
-def load_sent_news():
-    """Daha önce gönderilmiş haber linklerini yükle."""
-    if SENT_NEWS_FILE.exists():
-        try:
-            with open(SENT_NEWS_FILE, "r", encoding="utf-8") as f:
-                data = json.load(f)
-                return set(data.get("links", []))
-        except (json.JSONDecodeError, KeyError):
-            return set()
-    return set()
+def ozetle_ve_cevir(kategori, title, summary):
+    if not OPENROUTER_API_KEY:
+        return title, summary[:350]
 
-
-def save_sent_news(sent_links):
-    """Gönderilmiş haber linklerini kaydet."""
-    # En son eklenenleri tut (MAX_SENT_NEWS sayısı kadar)
-    links_list = list(sent_links)[-MAX_SENT_NEWS:]
-    data = {
-        "links": links_list,
-        "last_updated": datetime.now().isoformat(),
-        "total_count": len(links_list)
-    }
-    with open(SENT_NEWS_FILE, "w", encoding="utf-8") as f:
-        json.dump(data, f, ensure_ascii=False, indent=2)
-
-
-def fetch_rss_feed(source):
-    """RSS kaynağından haberleri çek."""
-    try:
-        feed = feedparser.parse(source["url"])
-        if feed.bozo and feed.bozo_exception:
-            print(f"⚠️  {source['name']} RSS parse uyarısı: {feed.bozo_exception}")
-
-        entries = []
-        for entry in feed.entries[:10]:  # Son 10 haberi al
-            link = entry.get("link", "").strip()
-            title = entry.get("title", "").strip()
-            summary = entry.get("summary", entry.get("description", "")).strip()
-
-            if link and title:
-                entries.append({
-                    "source_name": source["name"],
-                    "source_category": source["category"],
-                    "title": title,
-                    "link": link,
-                    "summary": summary,
-                    "published": entry.get("published", "")
-                })
-        return entries
-    except Exception as e:
-        print(f"❌ {source['name']} RSS çekilemedi: {e}")
-        return []
-
-
-def clean_html(text):
-    """HTML etiketlerini temizle."""
-    import re
-    text = re.sub(r"<[^>]+>", "", text)
-    text = text.replace("&nbsp;", " ").replace("&amp;", "&").replace("&lt;", "<").replace("&gt;", ">")
-    text = re.sub(r"\s+", " ", text).strip()
-    return text
-
-
-def truncate_summary(summary, max_length=200):
-    """Özeti kısalt."""
-    summary = clean_html(summary)
-    if len(summary) <= max_length:
-        return summary
-    return summary[:max_length].rsplit(" ", 1)[0] + "..."
-
-
-def format_message(news_item):
-    """Haberi Telegram formatında hazırla."""
-    title = news_item["title"]
-    summary = truncate_summary(news_item["summary"])
-    link = news_item["link"]
-    source = news_item["source_name"]
-    category = news_item["source_category"]
-
-    message = (
-        f"📰 <b>{title}</b>\n\n"
-        f"📝 {summary}\n\n"
-        f"🔗 <a href=\"{link}\">Kaynak: {source}</a>\n"
-        f"🏷 Kategori: {category}"
+    prompt = (
+        f"Sen uzman bir denizcilik, liman işletmeciliği ve deniz hukuku editörüsün. "
+        f"Kategori: {kategori}. Aşağıdaki haberi Türkçeye çevir ve profesyonel şekilde özetle. "
+        f"Sadece aşağıdaki formatı kullan, başka hiçbir giriş veya açıklama yazma:\n"
+        f"BASLIK: <Türkçe net ve dikkat çekici başlık>\n"
+        f"OZET: <En fazla 3 cümlelik, sektör terimlerine uygun akıcı Türkçe özet>\n\n"
+        f"Haber Başlığı: {title}\n"
+        f"Haber Özeti: {summary[:1500]}"
     )
-    return message
 
-
-def send_to_telegram(message):
-    """Mesajı Telegram'a gönder."""
-    if not TELEGRAM_BOT_TOKEN or not TELEGRAM_CHAT_ID:
-        print("❌ TELEGRAM_BOT_TOKEN veya TELEGRAM_CHAT_ID ortam değişkenleri ayarlanmamış!")
-        return False
-
-    url = f"https://api.telegram.org/bot{TELEGRAM_BOT_TOKEN}/sendMessage"
-    payload = {
-        "chat_id": TELEGRAM_CHAT_ID,
-        "text": message,
-        "parse_mode": "HTML",
-        "disable_web_page_preview": False
-    }
-
+    api_url = "https://" + "openrouter.ai/api/v1/chat/completions"
     try:
-        response = requests.post(url, json=payload, timeout=10)
-        if response.status_code == 200:
-            return True
-        else:
-            print(f"❌ Telegram API hatası: {response.status_code} - {response.text}")
-            return False
-    except Exception as e:
-        print(f"❌ Telegram gönderim hatası: {e}")
-        return False
+        res = requests.post(
+            api_url,
+            headers={
+                "Authorization": f"Bearer {OPENROUTER_API_KEY}",
+                "Content-Type": "application/json"
+            },
+            json={
+                "model": "z-ai/glm-5.3:free",
+                "messages": [{"role": "user", "content": prompt}],
+                "temperature": 0.3
+            },
+            timeout=35
+        )
+        data = res.json()
+        text = data["choices"][0]["message"]["content"].strip()
+        tr_baslik = title
+        tr_ozet = text
+        for line in text.splitlines():
+            if line.startswith("BASLIK:"):
+                tr_baslik = line.replace("BASLIK:", "").strip()
+            elif line.startswith("OZET:"):
+                tr_ozet = line.replace("OZET:", "").strip()
+        return tr_baslik, tr_ozet
+    except Exception:
+        return title, summary[:350]
 
+def send_telegram(kategori, baslik, ozet, link):
+    mesaj = (
+        f"⚓ <b>[{kategori}]</b>\n\n"
+        f"📰 <b>{baslik}</b>\n\n"
+        f"📝 {ozet}\n\n"
+        f"🔗 <a href='{link}'>Haberin Kaynağına Git</a>"
+    )
+    tg_url = "https://" + f"api.telegram.org/bot{TELEGRAM_BOT_TOKEN}/sendMessage"
+    requests.post(
+        tg_url,
+        json={
+            "chat_id": TELEGRAM_CHAT_ID,
+            "text": mesaj,
+            "parse_mode": "HTML",
+            "disable_web_page_preview": False
+        },
+        timeout=20
+    )
 
 def main():
-    print(f"🤖 Haber botu başlatıldı - {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
+    sent = load_sent()
+    yeni_gonderilen = 0
 
-    # Çevre değişkenlerini kontrol et
-    if not TELEGRAM_BOT_TOKEN or not TELEGRAM_CHAT_ID:
-        print("⚠️  UYARI: TELEGRAM_BOT_TOKEN ve TELEGRAM_CHAT_ID ayarlanmamış!")
-        print("   Yerel test için .env dosyası oluşturun veya ortam değişkenlerini ayarlayın.")
+    for kategori, feed_url in RSS_FEEDS.items():
+        try:
+            feed = feedparser.parse(feed_url)
+        except Exception:
+            continue
 
-    # Daha önce gönderilenleri yükle
-    sent_links = load_sent_news()
-    print(f"📚 Kayıtlı haber sayısı: {len(sent_links)}")
-
-    new_count = 0
-
-    # Her RSS kaynağını tara
-    for source in RSS_SOURCES:
-        print(f"\n🔍 {source['name']} kontrol ediliyor...")
-        entries = fetch_rss_feed(source)
-
-        for entry in entries:
-            link = entry["link"]
-
-            # Zaten gönderilmiş mi kontrol et
-            if link in sent_links:
+        for entry in feed.entries[:3]:
+            link = entry.get("link", "")
+            if not link or link in sent:
                 continue
 
-            # Yeni haber - Telegram'a gönder
-            message = format_message(entry)
-            if send_to_telegram(message):
-                sent_links.add(link)
-                new_count += 1
-                print(f"✅ Gönderildi: {entry['title'][:60]}...")
-            else:
-                print(f"❌ Gönderilemedi: {entry['title'][:60]}...")
+            title = entry.get("title", "")
+            summary = entry.get("summary", entry.get("description", ""))
 
-    # Güncellenmiş listeyi kaydet
-    if new_count > 0:
-        save_sent_news(sent_links)
-        print(f"\n💾 {new_count} yeni haber eklendi, sent_news.json güncellendi.")
-    else:
-        print("\n📭 Yeni haber bulunamadı.")
+            if kategori == "Denizcilik Hukuku (Maritime Law)":
+                metin = (title + " " + summary).lower()
+                if not any(k in metin for k in HUKUK_KELIMELERI):
+                    continue
 
-    print(f"\n✨ İşlem tamamlandı - Toplam {new_count} yeni haber gönderildi.")
+            tr_baslik, tr_ozet = ozetle_ve_cevir(kategori, title, summary)
+            send_telegram(kategori, tr_baslik, tr_ozet, link)
+            sent.append(link)
+            yeni_gonderilen += 1
+            time.sleep(4)
 
+    save_sent(sent)
+    print(f"Toplam {yeni_gonderilen} yeni haber özetlenip kanala gönderildi.")
 
 if __name__ == "__main__":
     main()
