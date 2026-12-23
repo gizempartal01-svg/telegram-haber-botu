@@ -2,23 +2,32 @@ name: Telegram Haber Botu
 
 on:
   schedule:
-    - cron: '0 */2 * * *'
+    - cron: '7,37 * * * *'
   workflow_dispatch:
 
 permissions:
   contents: write
 
+# Aynı anda iki çalışma olmasın (aynı haber iki kez gitmesin)
+concurrency:
+  group: haber-botu
+  cancel-in-progress: false
+
 jobs:
   run-bot:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - name: Depoyu indir
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
+        with:
+          # Sırada bekleyen çalışma en güncel sent_news.json'u alsın
+          ref: ${{ github.ref_name }}
 
       - name: Python kur
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v6
         with:
-          python-version: '3.11'
+          python-version: '3.12'
 
       - name: Kütüphaneleri yükle
         run: pip install -r requirements.txt
@@ -28,11 +37,18 @@ jobs:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          PYTHONUNBUFFERED: '1'
         run: python bot.py
 
       - name: Hafızayı güncelle
+        # Bot yarıda kesilse bile gönderilenler kaydedilsin
+        if: ${{ !cancelled() && hashFiles('sent_news.json') != '' }}
         run: |
-          git config --local user.email "action@github.com"
-          git config --local user.name "GitHub Action"
+          git config user.email "action@github.com"
+          git config user.name "GitHub Action"
           git add sent_news.json
-          git diff --quiet && git diff --staged --quiet || (git commit -m "sent_news guncellendi" && git push)
+          if ! git diff --cached --quiet; then
+            git commit -m "sent_news guncellendi"
+            git pull --rebase
+            git push
+          fi
